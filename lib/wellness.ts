@@ -11,6 +11,7 @@
 export const PRAYERS = ["Fajr", "Dhuhr", "Asr", "Maghrib", "Isha"] as const;
 export const VOLUNTARY_PRAYERS = ["Tahajjud", "Duha"] as const;
 export const STORAGE_KEY = "wellness-history-v4";
+export const HABITS_RELEASE_DATE = "2026-12-10";
 
 /**
  * localStorage key holding one session's local copy of the history. Signed-in
@@ -36,6 +37,33 @@ export type DayEntry = {
 };
 
 export type History = Record<string, DayEntry>;
+
+type Prayer = (typeof PRAYERS)[number];
+export type PrayerLocation = "mosque" | "home";
+
+type Care = {
+  hairCare: boolean;
+  bodyCream: boolean;
+  inhaler: boolean;
+};
+
+/** Fields stored separately from the legacy day entry. */
+export type DailyHabits = {
+  // Missing means use the legacy prayer tick; null is an explicit clear.
+  prayerLocations: Partial<Record<Prayer, PrayerLocation | null>>;
+  quranAfterFajr: boolean;
+  quranAfterMaghrib: boolean;
+  amCare: Care;
+  pmCare: Care;
+  noFoodAfter630: boolean;
+  noSoftDrinks: boolean;
+  codeThreeHours: boolean;
+  screenUnderThreeHours: boolean;
+  sleepAtTen: boolean;
+  cleanRoom: boolean;
+  waterThreeBottles: boolean;
+  planTomorrow: boolean;
+};
 
 // --- Entries ---
 export function emptyEntry(): DayEntry {
@@ -128,7 +156,44 @@ export function getMonthView(
 }
 
 // --- Scoring ---
-export function scoreOf(e: DayEntry) {
+export function usesNewChecklist(day: string) {
+  return day >= HABITS_RELEASE_DATE;
+}
+
+export function prayerStatus(entry: DayEntry, prayer: Prayer, habits?: DailyHabits): PrayerLocation | "unknown" | null {
+  const location = habits?.prayerLocations[prayer];
+  if (location !== undefined) return location;
+  return entry.prayers?.[prayer] === true ? "unknown" : null;
+}
+
+function isCareComplete(care: Care | undefined) {
+  return care?.hairCare === true && care.bodyCream && care.inhaler;
+}
+
+function isEatCleanComplete(entry: DayEntry, habits: DailyHabits | undefined) {
+  return entry.avoidedJunk && habits?.noFoodAfter630 === true && habits.noSoftDrinks;
+}
+
+export function scoreOf(e: DayEntry, day?: string, habits?: DailyHabits) {
+  if (day !== undefined && usesNewChecklist(day)) {
+    const checks = [
+      ...PRAYERS.map((prayer) => prayerStatus(e, prayer, habits) !== null),
+      habits?.quranAfterFajr,
+      habits?.quranAfterMaghrib,
+      isCareComplete(habits?.amCare),
+      isCareComplete(habits?.pmCare),
+      isEatCleanComplete(e, habits),
+      e.gymDay || e.restDay,
+      habits?.codeThreeHours,
+      habits?.screenUnderThreeHours,
+      habits?.sleepAtTen,
+      habits?.cleanRoom,
+      habits?.waterThreeBottles,
+      habits?.planTomorrow,
+    ];
+    return { done: checks.filter(Boolean).length, total: checks.length };
+  }
+
   // Derived from PRAYERS so the checklist length is always 10, even when an
   // entry (legacy or remote) has a missing/partial prayers map.
   const checks = [
@@ -142,8 +207,8 @@ export function scoreOf(e: DayEntry) {
   return { done: checks.filter(Boolean).length, total: checks.length };
 }
 
-export function isFullDay(e: DayEntry) {
-  const s = scoreOf(e);
+export function isFullDay(e: DayEntry, day?: string, habits?: DailyHabits) {
+  const s = scoreOf(e, day, habits);
   return s.done === s.total && s.total > 0;
 }
 
@@ -195,6 +260,43 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 
 function asBool(value: unknown) {
   return value === true;
+}
+
+function normalizeCare(raw: unknown): Care {
+  const care = isRecord(raw) ? raw : {};
+  return {
+    hairCare: asBool(care.hairCare),
+    bodyCream: asBool(care.bodyCream),
+    inhaler: asBool(care.inhaler),
+  };
+}
+
+export function normalizeDailyHabits(raw: unknown): DailyHabits {
+  const data = isRecord(raw) ? raw : {};
+  const locations = isRecord(data.prayerLocations) ? data.prayerLocations : {};
+  const prayerLocations: DailyHabits["prayerLocations"] = {};
+  for (const prayer of PRAYERS) {
+    const location = locations[prayer];
+    if (location === "mosque" || location === "home" || location === null) {
+      prayerLocations[prayer] = location;
+    }
+  }
+
+  return {
+    prayerLocations,
+    quranAfterFajr: asBool(data.quranAfterFajr),
+    quranAfterMaghrib: asBool(data.quranAfterMaghrib),
+    amCare: normalizeCare(data.amCare),
+    pmCare: normalizeCare(data.pmCare),
+    noFoodAfter630: asBool(data.noFoodAfter630),
+    noSoftDrinks: asBool(data.noSoftDrinks),
+    codeThreeHours: asBool(data.codeThreeHours),
+    screenUnderThreeHours: asBool(data.screenUnderThreeHours),
+    sleepAtTen: asBool(data.sleepAtTen),
+    cleanRoom: asBool(data.cleanRoom),
+    waterThreeBottles: asBool(data.waterThreeBottles),
+    planTomorrow: asBool(data.planTomorrow),
+  };
 }
 
 function asTimestamp(value: unknown) {

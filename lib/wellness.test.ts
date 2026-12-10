@@ -2,6 +2,7 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import {
   ACHIEVEMENTS,
+  HABITS_RELEASE_DATE,
   PRAYERS,
   allStreaks,
   computeStreak,
@@ -10,8 +11,10 @@ import {
   getMonthView,
   isFullDay,
   mergeHistories,
+  normalizeDailyHabits,
   normalizeEntry,
   normalizeHistory,
+  prayerStatus,
   scoreOf,
   storageKeyFor,
   syncedLabel,
@@ -117,6 +120,84 @@ describe("scoreOf", () => {
 
   test("scores a perfect day as 10 of 10", () => {
     assert.deepEqual(scoreOf(perfectEntry()), { done: 10, total: 10 });
+  });
+});
+
+describe("release 1 checklist", () => {
+  test("uses the selected date to choose the score and perfect-day threshold", () => {
+    assert.equal(HABITS_RELEASE_DATE, "2026-12-10");
+    const care = { hairCare: true, bodyCream: true, inhaler: true };
+    const habits = normalizeDailyHabits({
+      prayerLocations: { Fajr: "mosque", Dhuhr: "home" },
+      quranAfterFajr: true,
+      quranAfterMaghrib: true,
+      amCare: care,
+      pmCare: care,
+      noFoodAfter630: true,
+      noSoftDrinks: true,
+      codeThreeHours: true,
+      screenUnderThreeHours: true,
+      sleepAtTen: true,
+      cleanRoom: true,
+      waterThreeBottles: true,
+      planTomorrow: true,
+    });
+    const legacy = perfectEntry();
+    const current = entry({
+      prayers: { Asr: true, Maghrib: true, Isha: true },
+      restDay: true,
+      avoidedJunk: true,
+    });
+    assert.deepEqual(scoreOf(legacy, "2026-12-09", habits), { done: 10, total: 10 });
+    assert.deepEqual(scoreOf(current, HABITS_RELEASE_DATE, habits), { done: 17, total: 17 });
+    assert.equal(isFullDay(legacy, "2026-12-09"), true);
+    assert.equal(isFullDay(legacy, HABITS_RELEASE_DATE), false);
+    assert.equal(isFullDay(current, HABITS_RELEASE_DATE, habits), true);
+  });
+
+  test("preserves unknown prayer locations and distinguishes an explicit clear", () => {
+    const legacy = entry({ prayers: { Fajr: true, Dhuhr: true, Asr: true } });
+    const habits = normalizeDailyHabits({
+      prayerLocations: { Fajr: null, Dhuhr: "invalid", Maghrib: "mosque", Isha: "home", Duha: "home" },
+    });
+    assert.deepEqual(habits.prayerLocations, { Fajr: null, Maghrib: "mosque", Isha: "home" });
+    assert.equal(prayerStatus(legacy, "Fajr", habits), null);
+    assert.equal(prayerStatus(legacy, "Dhuhr", habits), "unknown");
+    assert.equal(prayerStatus(legacy, "Maghrib", habits), "mosque");
+    assert.equal(prayerStatus(legacy, "Isha", habits), "home");
+    assert.deepEqual(scoreOf(legacy, HABITS_RELEASE_DATE, habits), { done: 4, total: 17 });
+    assert.deepEqual(scoreOf(legacy, "2026-12-09", habits), { done: 3, total: 10 });
+  });
+
+  test("requires all three items in each group and never treats No Dinner as the 6:30 check", () => {
+    const legacy = entry({ noDinner: true, avoidedJunk: true });
+    const incomplete = normalizeDailyHabits({
+      amCare: { hairCare: true, bodyCream: true, inhaler: "true" },
+      pmCare: { hairCare: true, inhaler: true },
+      noSoftDrinks: true,
+      quranAfterFajr: 1,
+    });
+    assert.deepEqual(scoreOf(legacy, HABITS_RELEASE_DATE, incomplete), { done: 0, total: 17 });
+    const complete = normalizeDailyHabits({
+      ...incomplete,
+      amCare: { ...incomplete.amCare, inhaler: true },
+      pmCare: { ...incomplete.pmCare, bodyCream: true },
+      noFoodAfter630: true,
+    });
+    assert.equal(scoreOf(legacy, HABITS_RELEASE_DATE, complete).done, 3);
+    assert.equal(scoreOf(entry({ noDinner: true }), HABITS_RELEASE_DATE, complete).done, 2);
+  });
+
+  test("leaves voluntary prayers, supplements and weight unscored in the new checklist", () => {
+    const legacy = entry({
+      voluntaryPrayers: { Tahajjud: true, Duha: true },
+      morningMed: true,
+      nightMed: true,
+      weight: 80,
+    });
+    assert.deepEqual(scoreOf(legacy, HABITS_RELEASE_DATE), { done: 0, total: 17 });
+    assert.equal(scoreOf(entry({ gymDay: true, restDay: true }), HABITS_RELEASE_DATE).done, 1);
+    assert.deepEqual(normalizeDailyHabits(null), normalizeDailyHabits({}));
   });
 });
 
